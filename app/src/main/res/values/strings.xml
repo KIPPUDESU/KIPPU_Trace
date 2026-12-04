@@ -147,4 +147,7 @@
     <string name="pull_to_stopped_continue">继续下拉进入已定格列表</string>
     <string name="pull_to_stopped_release">释放进入已定格列表</string>
     <string name="got_it">知道了</string>
+    <string name="bg_adjust_hint">拖动或双指缩放调整全屏背景区域</string>
+    <string name="bg_adjust_pinned_hint">拖动或双指缩放调整置顶卡片背景区域</string>
+    <string name="bg_adjust_action">调整区域</string>
 </resources>

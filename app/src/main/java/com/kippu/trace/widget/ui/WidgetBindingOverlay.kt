@@ -25,7 +25,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -56,47 +55,6 @@ private const val PREVIEW_MAX_DECODE_PX = 1440
 
 private fun isUsableImageSize(size: Size): Boolean =
     size.width.isFinite() && size.height.isFinite() && size.width > 0f && size.height > 0f
-
-/**
- * 以 [focus]（预览框内坐标）为锚点缩放：让手指下方的图像内容保持不动，
- * 并同步反解归一化偏移量，否则捏合时画面会往框中心跑。
- */
-private fun zoomAround(
-    imageSize: Size,
-    bounds: IntSize,
-    current: WidgetImageTransform,
-    focus: Offset,
-    zoomFactor: Float,
-): WidgetImageTransform {
-    val boundsW = bounds.width.toFloat()
-    val boundsH = bounds.height.toFloat()
-    val imageW = imageSize.width.roundToInt()
-    val imageH = imageSize.height.roundToInt()
-
-    val before = WidgetImageCrop.computeDrawRect(imageW, imageH, boundsW, boundsH, current)
-    if (before.width() <= 0f || before.height() <= 0f) return current
-
-    // 锚点落在图像内的归一化位置
-    val u = ((focus.x - before.left) / before.width()).coerceIn(0f, 1f)
-    val v = ((focus.y - before.top) / before.height()).coerceIn(0f, 1f)
-
-    val target = current.copy(scale = current.scale * zoomFactor).clamped()
-    if (target.scale == current.scale) return current
-
-    val after = WidgetImageCrop.computeDrawRect(imageW, imageH, boundsW, boundsH, target)
-    val maxPanX = (after.width() - boundsW).coerceAtLeast(0f)
-    val maxPanY = (after.height() - boundsH).coerceAtLeast(0f)
-
-    val desiredLeft = focus.x - u * after.width()
-    val desiredTop = focus.y - v * after.height()
-    val centeredLeft = (boundsW - after.width()) / 2f
-    val centeredTop = (boundsH - after.height()) / 2f
-
-    return target.copy(
-        offsetX = if (maxPanX > 1f) ((centeredLeft - desiredLeft) * 2f / maxPanX).coerceIn(-1f, 1f) else 0f,
-        offsetY = if (maxPanY > 1f) ((centeredTop - desiredTop) * 2f / maxPanY).coerceIn(-1f, 1f) else 0f,
-    ).clamped()
-}
 
 // 小组件绑定流程：选择事件后可调整图片展示范围
 @Composable
@@ -322,7 +280,16 @@ private fun WidgetImageRangePanel(
 
                                 var next = transform()
                                 if (zoom != 1f) {
-                                    next = zoomAround(intrinsic, size, next, centroid, zoom)
+                                    next = WidgetImageCrop.zoomAround(
+                                        imageWidth = intrinsic.width.roundToInt(),
+                                        imageHeight = intrinsic.height.roundToInt(),
+                                        boundsWidth = size.width.toFloat(),
+                                        boundsHeight = size.height.toFloat(),
+                                        current = next,
+                                        focusX = centroid.x,
+                                        focusY = centroid.y,
+                                        zoomFactor = zoom,
+                                    )
                                 } else if (pan != Offset.Zero) {
                                     val drawRect = WidgetImageCrop.computeDrawRect(
                                         imageWidth = intrinsic.width.roundToInt(),

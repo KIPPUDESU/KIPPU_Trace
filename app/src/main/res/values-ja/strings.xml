@@ -147,4 +147,7 @@
     <string name="pull_to_stopped_continue">さらに下に引いて固定一覧へ</string>
     <string name="pull_to_stopped_release">指を離して固定一覧へ</string>
     <string name="got_it">OK</string>
+    <string name="bg_adjust_hint">ドラッグやピンチ操作で背景の表示範囲を調整</string>
+    <string name="bg_adjust_pinned_hint">ドラッグやピンチ操作で固定カードの表示範囲を調整</string>
+    <string name="bg_adjust_action">範囲を調整</string>
 </resources>

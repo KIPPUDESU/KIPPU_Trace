@@ -180,7 +180,11 @@ class ReorderableEventState internal constructor(
     val isDragging: Boolean
         get() = draggedId != null
 
-    internal val settleAnim = Animatable(Offset.Zero, Offset.VectorConverter)
+    val isSettling: Boolean
+        get() = settlingId != null
+
+    internal var settleAnim by mutableStateOf(Animatable(Offset.Zero, Offset.VectorConverter))
+        private set
     private var settleJob: Job? = null
 
     private var draggedIsPinned: Boolean = false
@@ -287,15 +291,16 @@ class ReorderableEventState internal constructor(
             Offset.Zero
         }
 
-        draggedId = null
-        commitGroupPositions(activeGroup)
-
         if (remainingOffset.getDistanceSquared() > 1f) {
+            // 同步构造起点为 remainingOffset 的 Animatable，避免松手首帧在协程启动前闪回 Offset.Zero
+            val anim = Animatable(remainingOffset, Offset.VectorConverter)
+            settleAnim = anim
             settlingId = currentId
+            draggedId = null
+            commitGroupPositions(activeGroup)
             settleJob?.cancel()
             settleJob = scope.launch {
-                settleAnim.snapTo(remainingOffset)
-                settleAnim.animateTo(
+                anim.animateTo(
                     targetValue = Offset.Zero,
                     animationSpec = spring(
                         dampingRatio = Spring.DampingRatioNoBouncy,
@@ -306,6 +311,9 @@ class ReorderableEventState internal constructor(
                     settlingId = null
                 }
             }
+        } else {
+            draggedId = null
+            commitGroupPositions(activeGroup)
         }
     }
 

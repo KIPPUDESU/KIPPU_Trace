@@ -50,4 +50,41 @@ object WidgetImageCrop {
         val top = (boundsHeight - scaledHeight) / 2f - clamped.offsetY * maxPanY / 2f
         return RectF(left, top, left + scaledWidth, top + scaledHeight)
     }
+
+    /**
+     * 以 ([focusX], [focusY]) 为锚点缩放，避免双指捏合时画面向视口中心漂移。
+     */
+    fun zoomAround(
+        imageWidth: Int,
+        imageHeight: Int,
+        boundsWidth: Float,
+        boundsHeight: Float,
+        current: WidgetImageTransform,
+        focusX: Float,
+        focusY: Float,
+        zoomFactor: Float,
+    ): WidgetImageTransform {
+        val before = computeDrawRect(imageWidth, imageHeight, boundsWidth, boundsHeight, current)
+        if (before.width() <= 0f || before.height() <= 0f) return current
+
+        val u = ((focusX - before.left) / before.width()).coerceIn(0f, 1f)
+        val v = ((focusY - before.top) / before.height()).coerceIn(0f, 1f)
+
+        val target = current.copy(scale = current.scale * zoomFactor).clamped()
+        if (target.scale == current.scale) return current
+
+        val after = computeDrawRect(imageWidth, imageHeight, boundsWidth, boundsHeight, target)
+        val maxPanX = (after.width() - boundsWidth).coerceAtLeast(0f)
+        val maxPanY = (after.height() - boundsHeight).coerceAtLeast(0f)
+
+        val desiredLeft = focusX - u * after.width()
+        val desiredTop = focusY - v * after.height()
+        val centeredLeft = (boundsWidth - after.width()) / 2f
+        val centeredTop = (boundsHeight - after.height()) / 2f
+
+        return target.copy(
+            offsetX = if (maxPanX > 1f) ((centeredLeft - desiredLeft) * 2f / maxPanX).coerceIn(-1f, 1f) else 0f,
+            offsetY = if (maxPanY > 1f) ((centeredTop - desiredTop) * 2f / maxPanY).coerceIn(-1f, 1f) else 0f,
+        ).clamped()
+    }
 }

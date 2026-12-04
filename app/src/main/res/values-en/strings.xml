@@ -153,4 +153,7 @@
     <string name="pull_to_stopped_continue">Keep pulling for frozen list</string>
     <string name="pull_to_stopped_release">Release for frozen list</string>
     <string name="got_it">Got it</string>
+    <string name="bg_adjust_hint">Drag or pinch to adjust the background area</string>
+    <string name="bg_adjust_pinned_hint">Drag or pinch to adjust the pinned card area</string>
+    <string name="bg_adjust_action">Adjust area</string>
 </resources>

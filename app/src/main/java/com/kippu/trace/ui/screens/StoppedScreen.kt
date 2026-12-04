@@ -7,7 +7,8 @@ import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -26,7 +27,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -67,8 +71,12 @@ fun StoppedScreen(
     )
     val isDragging = reorderState.isDragging
 
-    LaunchedEffect(events, isDragging) {
-        if (!isDragging) {
+    var lastObservedEvents by remember { mutableStateOf(events) }
+    val isReordering = isDragging || reorderState.isSettling
+    LaunchedEffect(events, isReordering) {
+        if (isReordering) return@LaunchedEffect
+        if (events !== lastObservedEvents) {
+            lastObservedEvents = events
             syncEventStateList(pinnedEventsState, events.filter { it.isPinned })
             syncEventStateList(otherEventsState, events.filter { !it.isPinned })
         }
@@ -237,7 +245,12 @@ private fun StoppedSwipeActionWrapper(
     content: @Composable () -> Unit,
 ) {
     val density = LocalDensity.current
+    val context = LocalContext.current
+    val view = LocalView.current
     val revealWidth = with(density) { 100.dp.toPx() }
+    val snapThreshold = revealWidth * 0.45f
+    val hapticThreshold = revealWidth
+    val hapticResetThreshold = revealWidth * 0.85f
     val offsetX = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
 
@@ -255,28 +268,64 @@ private fun StoppedSwipeActionWrapper(
                     Modifier
                 } else {
                     Modifier.pointerInput(Unit) {
-                        detectHorizontalDragGestures(
-                            onHorizontalDrag = { change, dragAmount ->
-                                change.consume()
-                                val nextX = offsetX.value + dragAmount
-                                val effectiveX = when {
-                                    nextX < -revealWidth -> -revealWidth - (abs(nextX + revealWidth) * 150f / (abs(nextX + revealWidth) + 150f))
-                                    nextX > revealWidth -> revealWidth + ((nextX - revealWidth) * 150f / ((nextX - revealWidth) + 150f))
-                                    else -> nextX
+                        val touchSlop = viewConfiguration.touchSlop
+                        val horizontalLockSlop = touchSlop * 1.6f
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            var totalDx = 0f
+                            var totalDy = 0f
+                            var horizontalLocked = false
+                            var thresholdTriggered = abs(offsetX.value) >= hapticThreshold
+
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed || change.isConsumed) break
+
+                                val delta = change.positionChange()
+                                if (!horizontalLocked) {
+                                    totalDx += delta.x
+                                    totalDy += delta.y
+                                    val absX = abs(totalDx)
+                                    val absY = abs(totalDy)
+                                    if (absY > touchSlop && absY >= absX * 0.7f) break
+                                    if (absX > horizontalLockSlop && absX > absY * 1.8f) {
+                                        horizontalLocked = true
+                                        change.consume()
+                                    }
+                                } else if (delta.x != 0f) {
+                                    change.consume()
+                                    val nextX = offsetX.value + delta.x
+                                    val effectiveX = when {
+                                        nextX < -revealWidth -> -revealWidth - (abs(nextX + revealWidth) * 150f / (abs(nextX + revealWidth) + 150f))
+                                        nextX > revealWidth -> revealWidth + ((nextX - revealWidth) * 150f / ((nextX - revealWidth) + 150f))
+                                        else -> nextX
+                                    }
+                                    val absEffective = abs(effectiveX)
+                                    if (!thresholdTriggered && absEffective >= hapticThreshold) {
+                                        thresholdTriggered = true
+                                        performPullHaptic(context, view, HapticStage.RELEASE_OPEN)
+                                    } else if (thresholdTriggered && absEffective < hapticResetThreshold) {
+                                        thresholdTriggered = false
+                                    }
+                                    scope.launch { offsetX.snapTo(effectiveX) }
                                 }
-                                scope.launch { offsetX.snapTo(effectiveX) }
-                            },
-                            onDragEnd = {
+                            }
+
+                            if (horizontalLocked) {
                                 val target = when {
-                                    offsetX.value < -revealWidth * 0.45f -> -revealWidth
-                                    offsetX.value > revealWidth * 0.45f -> revealWidth
+                                    offsetX.value < -snapThreshold -> -revealWidth
+                                    offsetX.value > snapThreshold -> revealWidth
                                     else -> 0f
                                 }
                                 scope.launch {
-                                    offsetX.animateTo(target, spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow))
+                                    offsetX.animateTo(
+                                        target,
+                                        spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow),
+                                    )
                                 }
-                            },
-                        )
+                            }
+                        }
                     }
                 }
             )
