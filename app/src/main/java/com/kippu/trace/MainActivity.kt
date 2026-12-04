@@ -292,6 +292,7 @@ fun MainApp(
                                             pagerState.animateScrollToPage(0)
                                         }
                                     },
+                                    enablePredictiveBack = false,
                                     onUpdateEvent = { onAddEvent(it) },
                                     onStopEvent = { onAddEvent(it.copy(isStopped = true, stoppedAt = System.currentTimeMillis())) },
                                     onRestoreEvent = { onAddEvent(it.copy(isStopped = false, stoppedAt = null)) },

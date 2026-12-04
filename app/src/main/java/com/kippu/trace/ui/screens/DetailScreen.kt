@@ -91,6 +91,7 @@ fun DetailScreen(
     events: List<DateEvent>,
     initialEventId: Long,
     onBack: () -> Unit,
+    enablePredictiveBack: Boolean = true,
     onUpdateEvent: (DateEvent) -> Unit = {},
     onNavigateToPage: ((Int) -> Unit)? = null,
     onStopEvent: (DateEvent) -> Unit = {},
@@ -338,7 +339,9 @@ fun DetailScreen(
         label = "detail_predictive_back",
     )
 
-    PredictiveBackHandler(enabled = !showBottomSheet) { progress ->
+    androidx.activity.compose.BackHandler(enabled = !enablePredictiveBack && !showBottomSheet, onBack = onBack)
+
+    PredictiveBackHandler(enabled = enablePredictiveBack && !showBottomSheet) { progress ->
         try {
             progress.collect { backEvent ->
                 backProgress = backEvent.progress
