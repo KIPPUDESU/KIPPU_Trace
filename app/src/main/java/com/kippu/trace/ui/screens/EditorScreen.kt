@@ -1,10 +1,21 @@
 package com.kippu.trace.ui.screens
 
 import android.net.Uri
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,7 +38,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -39,7 +49,6 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.kippu.trace.R
 import com.kippu.trace.model.DateEvent
 import com.kippu.trace.model.DisplayMode
@@ -47,6 +56,8 @@ import com.kippu.trace.ui.components.AnniversarySettings
 import com.kippu.trace.ui.components.AnniversarySettingsState
 import com.kippu.trace.ui.components.AutoSizeSingleLineText
 import com.kippu.trace.ui.components.DateSelectionDialog
+import com.kippu.trace.ui.components.FullScreenBackgroundImage
+import com.kippu.trace.ui.components.FullScreenImageCropOverlay
 import com.kippu.trace.ui.components.PinnedEventCard
 import com.kippu.trace.ui.components.SlidingSegmentOption
 import com.kippu.trace.ui.components.SlidingSegmentedControl
@@ -55,6 +66,7 @@ import com.kippu.trace.utils.AnniversaryUtils
 import com.kippu.trace.utils.FileUtils
 import com.kippu.trace.utils.TextUtils
 import com.kippu.trace.utils.TimeUtils
+import com.kippu.trace.widget.WidgetImageTransform
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -62,24 +74,43 @@ import java.time.ZoneId
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorScreen(
+    initialEvent: DateEvent? = null,
     onDismiss: () -> Unit,
     onSave: (DateEvent) -> Unit
 ) {
     val context = LocalContext.current
     
     // 使用新版 TextFieldState
-    val titleState = rememberTextFieldState("")
+    val titleState = rememberTextFieldState(initialEvent?.title ?: "")
     
-    var selectedDate by remember { mutableLongStateOf(AnniversaryUtils.millis(LocalDate.now())) }
-    var isLunar by remember { mutableStateOf(false) }
-    var backgroundUri by remember { mutableStateOf<String?>(null) }
-    var isPinned by remember { mutableStateOf(false) }
-    var maskOpacity by remember { mutableFloatStateOf(0.4f) }
+    var selectedDate by remember(initialEvent?.id) {
+        mutableLongStateOf(initialEvent?.targetDate ?: AnniversaryUtils.millis(LocalDate.now()))
+    }
+    var isLunar by remember(initialEvent?.id) { mutableStateOf(initialEvent?.isLunar ?: false) }
+    var backgroundUri by remember(initialEvent?.id) { mutableStateOf(initialEvent?.backgroundUri) }
+    var bgTransform by remember(initialEvent?.id) {
+        mutableStateOf(
+            initialEvent?.let { WidgetImageTransform(it.bgOffsetX, it.bgOffsetY, it.bgScale) }
+                ?: WidgetImageTransform()
+        )
+    }
+    var pinnedBgTransform by remember(initialEvent?.id) {
+        mutableStateOf(
+            initialEvent?.let { WidgetImageTransform(it.pinnedBgOffsetX, it.pinnedBgOffsetY, it.pinnedBgScale) }
+                ?: WidgetImageTransform()
+        )
+    }
+    var bgCropTarget by remember { mutableStateOf<EditorBgCropTarget?>(null) }
+    var isPinned by remember(initialEvent?.id) { mutableStateOf(initialEvent?.isPinned ?: false) }
+    var maskOpacity by remember(initialEvent?.id) { mutableFloatStateOf(initialEvent?.maskOpacity ?: 0.4f) }
     val showDatePicker = remember { mutableStateOf(false) }
-    var dayChangeMinutes by remember { mutableIntStateOf(0) }
+    var dayChangeMinutes by remember(initialEvent?.id) { mutableIntStateOf(initialEvent?.dayChangeMinutes ?: 0) }
     val showDayChangeDialog = remember { mutableStateOf(false) }
-    var mode by remember { mutableStateOf(DisplayMode.ACCUMULATE) }
-    val cycleSettings = remember { AnniversarySettingsState() }
+    var mode by remember(initialEvent?.id) { mutableStateOf(initialEvent?.mode ?: DisplayMode.ACCUMULATE) }
+    val cycleSettings = remember(initialEvent?.id) {
+        if (initialEvent != null) AnniversarySettingsState(initialEvent) else AnniversarySettingsState()
+    }
+    var showDiscardConfirmation by remember { mutableStateOf(false) }
 
     val scrollState = rememberScrollState()
 
@@ -90,6 +121,8 @@ fun EditorScreen(
             val localPath = FileUtils.saveImageToInternalStorage(context, it)
             if (localPath != null) {
                 backgroundUri = localPath
+                bgTransform = WidgetImageTransform()
+                pinnedBgTransform = WidgetImageTransform()
             }
         }
     }
@@ -127,6 +160,106 @@ fun EditorScreen(
     val untitledText = stringResource(R.string.untitled)
     val sampleTitleText = stringResource(R.string.sample_title)
 
+    fun buildCurrentEvent(fallbackTitle: String): DateEvent {
+        val base = initialEvent ?: DateEvent(
+            title = "",
+            targetDate = selectedDate,
+            isFuture = mode == DisplayMode.COUNT_DOWN,
+            mode = mode,
+        )
+        return cycleSettings.applyTo(
+            base.copy(
+                title = titleState.text.toString().ifEmpty { fallbackTitle },
+                targetDate = selectedDate,
+                isFuture = mode == DisplayMode.COUNT_DOWN,
+                isLunar = isLunar,
+                mode = mode,
+                isPinned = isPinned,
+                backgroundUri = backgroundUri,
+                maskOpacity = maskOpacity,
+                dayChangeMinutes = dayChangeMinutes,
+                repeatAnchorDate = if (
+                    initialEvent != null &&
+                    selectedDate == initialEvent.targetDate &&
+                    isLunar == initialEvent.isLunar
+                ) initialEvent.repeatAnchorDate else null,
+                bgOffsetX = bgTransform.offsetX,
+                bgOffsetY = bgTransform.offsetY,
+                bgScale = bgTransform.scale,
+                pinnedBgOffsetX = pinnedBgTransform.offsetX,
+                pinnedBgOffsetY = pinnedBgTransform.offsetY,
+                pinnedBgScale = pinnedBgTransform.scale,
+            )
+        )
+    }
+
+    val hasUnsavedChanges = initialEvent != null && buildCurrentEvent(fallbackTitle = "") != initialEvent
+    val requestDismiss = {
+        if (hasUnsavedChanges) {
+            showDiscardConfirmation = true
+        } else {
+            onDismiss()
+        }
+    }
+
+    var backProgress by remember { mutableFloatStateOf(0f) }
+    var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+    val animatedBackProgress by animateFloatAsState(
+        targetValue = backProgress,
+        animationSpec = tween(durationMillis = if (backProgress == 0f) 180 else 0),
+        label = "editor_predictive_back",
+    )
+
+    PredictiveBackHandler(enabled = bgCropTarget == null && !showDiscardConfirmation) { progress ->
+        try {
+            progress.collect { backEvent ->
+                backProgress = backEvent.progress
+                backSwipeEdge = backEvent.swipeEdge
+            }
+            backProgress = 0f
+            requestDismiss()
+        } catch (_: CancellationException) {
+            backProgress = 0f
+        }
+    }
+
+    if (showDiscardConfirmation) {
+        SettingsDialog(onDismiss = { showDiscardConfirmation = false }) {
+            DialogHeader(
+                title = stringResource(R.string.unsaved_changes_title),
+                subtitle = null,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = stringResource(R.string.unsaved_changes_message),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(24.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = {
+                        showDiscardConfirmation = false
+                        onDismiss()
+                    },
+                ) {
+                    Text(
+                        text = stringResource(R.string.discard_changes),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                TextButton(onClick = { showDiscardConfirmation = false }) {
+                    Text(stringResource(R.string.continue_editing))
+                }
+            }
+        }
+    }
+
     if (showDatePicker.value) {
         DateSelectionDialog(
             initialDateMillis = selectedDate,
@@ -155,28 +288,32 @@ fun EditorScreen(
         )
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val p = animatedBackProgress
+                val scale = 1f - p * 0.08f
+                val dir = if (backSwipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+                scaleX = scale
+                scaleY = scale
+                translationX = dir * p * 20.dp.toPx()
+                translationY = p * 28.dp.toPx()
+                shape = RoundedCornerShape((p * 28f).dp)
+                clip = p > 0.001f
+            },
         topBar = {
             CenterAlignedTopAppBar(
                 title = { Text(text = stringResource(R.string.edit_timetrace), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)) },
                 navigationIcon = {
-                    IconButton(onClick = onDismiss) {
+                    IconButton(onClick = requestDismiss) {
                         Icon(painter = rememberVectorPainter(Icons.Default.Close), contentDescription = "Cancel")
                     }
                 },
                 actions = {
                     IconButton(enabled = cycleSettings.valid(mode), onClick = {
-                        onSave(cycleSettings.applyTo(DateEvent(
-                            title = titleState.text.toString().ifEmpty { untitledText },
-                            targetDate = selectedDate,
-                            isFuture = mode == DisplayMode.COUNT_DOWN,
-                            isLunar = isLunar,
-                            mode = mode,
-                            isPinned = isPinned,
-                            backgroundUri = backgroundUri,
-                            maskOpacity = maskOpacity,
-                            dayChangeMinutes = dayChangeMinutes
-                        )))
+                        onSave(buildCurrentEvent(fallbackTitle = untitledText))
                     }) {
                         Icon(painter = rememberVectorPainter(Icons.Default.Check), contentDescription = "Save", tint = MaterialTheme.colorScheme.primary)
                     }
@@ -402,7 +539,24 @@ fun EditorScreen(
 
             Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.pinned_preview), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(stringResource(R.string.pinned_preview), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+                        if (backgroundUri != null) {
+                            Text(
+                                text = stringResource(R.string.bg_adjust_action),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { bgCropTarget = EditorBgCropTarget.PINNED }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                         shape = RoundedCornerShape(24.dp),
@@ -419,22 +573,53 @@ fun EditorScreen(
                                     isPinned = true,
                                     backgroundUri = backgroundUri,
                                     maskOpacity = maskOpacity,
-                                    dayChangeMinutes = dayChangeMinutes
+                                    dayChangeMinutes = dayChangeMinutes,
+                                    pinnedBgOffsetX = pinnedBgTransform.offsetX,
+                                    pinnedBgOffsetY = pinnedBgTransform.offsetY,
+                                    pinnedBgScale = pinnedBgTransform.scale,
                                 )),
-                                onClick = {}
+                                onClick = {
+                                    if (backgroundUri != null) {
+                                        bgCropTarget = EditorBgCropTarget.PINNED
+                                    }
+                                }
                             )
                         }
                     }
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.fullscreen_preview), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(stringResource(R.string.fullscreen_preview), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+                        if (backgroundUri != null) {
+                            Text(
+                                text = stringResource(R.string.bg_adjust_action),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { bgCropTarget = EditorBgCropTarget.FULLSCREEN }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(500.dp)
                             .clip(RoundedCornerShape(24.dp))
                             .background(Color.Black)
+                            .then(
+                                if (backgroundUri != null) {
+                                    Modifier.clickable { bgCropTarget = EditorBgCropTarget.FULLSCREEN }
+                                } else {
+                                    Modifier
+                                }
+                            )
                     ) {
                         FullScreenPreviewContent(
                             title = titleState.text.toString().ifEmpty { sampleTitleText },
@@ -443,7 +628,8 @@ fun EditorScreen(
                             opacity = maskOpacity,
                             isFuture = mode == DisplayMode.COUNT_DOWN,
                             date = formattedDate,
-                            anniversaryText = previewAnniversaryText
+                            anniversaryText = previewAnniversaryText,
+                            bgTransform = bgTransform,
                         )
                     }
                 }
@@ -452,6 +638,48 @@ fun EditorScreen(
             Spacer(modifier = Modifier.height(32.dp))
         }
     }
+
+    val cropImageUri = backgroundUri
+    var renderedCropTarget by remember { mutableStateOf<EditorBgCropTarget?>(null) }
+    if (bgCropTarget != null) {
+        renderedCropTarget = bgCropTarget
+    }
+    AnimatedVisibility(
+        visible = bgCropTarget != null && cropImageUri != null,
+        enter = fadeIn(tween(220, easing = FastOutSlowInEasing)),
+        exit = fadeOut(tween(180, easing = FastOutSlowInEasing)),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        val activeCropTarget = renderedCropTarget
+        if (activeCropTarget != null && cropImageUri != null) {
+            FullScreenImageCropOverlay(
+                imageUri = cropImageUri,
+                maskOpacity = maskOpacity,
+                initialTransform = when (activeCropTarget) {
+                    EditorBgCropTarget.FULLSCREEN -> bgTransform
+                    EditorBgCropTarget.PINNED -> pinnedBgTransform
+                },
+                aspectRatio = when (activeCropTarget) {
+                    EditorBgCropTarget.FULLSCREEN -> null
+                    EditorBgCropTarget.PINNED -> 16f / 9f
+                },
+                onConfirm = { newTransform ->
+                    when (activeCropTarget) {
+                        EditorBgCropTarget.FULLSCREEN -> bgTransform = newTransform
+                        EditorBgCropTarget.PINNED -> pinnedBgTransform = newTransform
+                    }
+                    bgCropTarget = null
+                },
+                onDismiss = { bgCropTarget = null },
+            )
+        }
+    }
+    }
+}
+
+private enum class EditorBgCropTarget {
+    FULLSCREEN,
+    PINNED,
 }
 
 @Composable
@@ -472,14 +700,22 @@ fun ModeSwitcher(
 }
 
 @Composable
-fun FullScreenPreviewContent(title: String, days: String, imageUri: String?, opacity: Float, isFuture: Boolean, date: String, anniversaryText: String? = null) {
+fun FullScreenPreviewContent(
+    title: String,
+    days: String,
+    imageUri: String?,
+    opacity: Float,
+    isFuture: Boolean,
+    date: String,
+    anniversaryText: String? = null,
+    bgTransform: WidgetImageTransform = WidgetImageTransform(),
+) {
     Box(modifier = Modifier.fillMaxSize()) {
         if (imageUri != null) {
-            AsyncImage(
-                model = imageUri,
-                contentDescription = null,
+            FullScreenBackgroundImage(
+                imageUri = imageUri,
+                transform = bgTransform,
                 modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
             )
         }
         Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = opacity)))

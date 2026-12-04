@@ -167,6 +167,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onAddEvent = { eventViewModel.addEvent(it) },
                     onDeleteEvent = { eventViewModel.deleteEvent(it) },
+                    onUpdateOrder = { eventViewModel.updateEventsOrder(it) },
                     initialDetailEventId = deepLinkEventId,
                 )
             }
@@ -200,7 +201,6 @@ sealed class Screen(val route: String, val icon: ImageVector) {
         fun createRoute(eventId: Long) = "detail/$eventId"
     }
     data object Settings : Screen("settings", Icons.Default.Settings)
-    data object Editor : Screen("editor", Icons.Default.Add)
     data object Stopped : Screen("stopped", Icons.Default.Settings)
     data object StoppedDetail : Screen("stopped_detail/{eventId}", Icons.Default.AutoAwesomeMotion) {
         fun createRoute(eventId: Long) = "stopped_detail/$eventId"
@@ -214,6 +214,7 @@ fun MainApp(
     onThemeModeChange: (ThemeMode) -> Unit = {},
     onAddEvent: (DateEvent) -> Unit = {},
     onDeleteEvent: (DateEvent) -> Unit = {},
+    onUpdateOrder: (List<DateEvent>) -> Unit = {},
     initialDetailEventId: Long? = null,
 ) {
     val allEvents = events
@@ -223,6 +224,7 @@ fun MainApp(
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
     val coroutineScope = rememberCoroutineScope()
+    var isHomeDragging by remember { mutableStateOf(false) }
 
     // 小组件点击 deep link → 直接打开卡片详情页
     LaunchedEffect(initialDetailEventId) {
@@ -236,6 +238,12 @@ fun MainApp(
     // 同步底部栏可见性
     // 使用 targetPage 防止跨页跳转闪烁
     val showBottomBar = currentDestination?.route == "main_pager" && pagerState.targetPage != 1
+
+    var editorSession by remember { mutableStateOf<EditorSession?>(null) }
+    var renderedEditorSession by remember { mutableStateOf<EditorSession?>(null) }
+    if (editorSession != null) {
+        renderedEditorSession = editorSession
+    }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -253,17 +261,25 @@ fun MainApp(
                     HorizontalPager(
                         state = pagerState,
                         modifier = Modifier.fillMaxSize(),
+                        userScrollEnabled = !isHomeDragging,
                         beyondViewportPageCount = 2
                     ) { page ->
                         when (page) {
                             0 -> com.kippu.trace.ui.screens.HomeScreen(
                                 events = events,
-                                onAddClick = { navController.navigate(Screen.Editor.route) },
+                                editingEventId = editorSession?.initialEvent?.id,
+                                onAddClick = {
+                                    editorSession = EditorSession(token = System.nanoTime(), initialEvent = null)
+                                },
                                 onEventClick = { event ->
                                     navController.navigate(Screen.Detail.createRoute(event.id))
                                 },
                                 onDeleteEvent = onDeleteEvent,
-                                onUpdateEvent = { onAddEvent(it) },
+                                onEditEvent = { event ->
+                                    editorSession = EditorSession(token = System.nanoTime(), initialEvent = event)
+                                },
+                                onUpdateOrder = onUpdateOrder,
+                                onDraggingChange = { isHomeDragging = it },
                                 onOpenStopped = { navController.navigate(Screen.Stopped.route) },
                             )
                             1 -> {
@@ -334,6 +350,7 @@ fun MainApp(
                         },
                         onRestore = { onAddEvent(it.copy(isStopped = false, stoppedAt = null)) },
                         onDelete = onDeleteEvent,
+                        onUpdateOrder = onUpdateOrder,
                     )
                 }
 
@@ -351,20 +368,6 @@ fun MainApp(
                         onUpdateEvent = { onAddEvent(it) },
                         onStopEvent = { onAddEvent(it.copy(isStopped = true, stoppedAt = System.currentTimeMillis())) },
                         onRestoreEvent = { onAddEvent(it.copy(isStopped = false, stoppedAt = null)) },
-                    )
-                }
-
-                composable(
-                    route = Screen.Editor.route,
-                    enterTransition = { slideInVertically(initialOffsetY = { it }) + fadeIn() },
-                    exitTransition = { fadeOut() + slideOutVertically(targetOffsetY = { it }) },
-                ) {
-                    com.kippu.trace.ui.screens.EditorScreen(
-                        onDismiss = { navController.popBackStack() },
-                        onSave = { newEvent ->
-                            onAddEvent(newEvent)
-                            navController.popBackStack()
-                        },
                     )
                 }
             }
@@ -424,9 +427,41 @@ fun MainApp(
                     }
                 }
             }
+
+            AnimatedVisibility(
+                visible = editorSession != null,
+                enter = slideInVertically(
+                    initialOffsetY = { it },
+                    animationSpec = tween(320, easing = FastOutSlowInEasing),
+                ) + fadeIn(tween(240)),
+                exit = slideOutVertically(
+                    targetOffsetY = { it },
+                    animationSpec = tween(320, easing = FastOutSlowInEasing),
+                ) + fadeOut(tween(240)),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                val session = renderedEditorSession
+                if (session != null) {
+                    key(session.token) {
+                        com.kippu.trace.ui.screens.EditorScreen(
+                            initialEvent = session.initialEvent,
+                            onDismiss = { editorSession = null },
+                            onSave = { savedEvent ->
+                                onAddEvent(savedEvent)
+                                editorSession = null
+                            },
+                        )
+                    }
+                }
+            }
         }
     }
 }
+
+private data class EditorSession(
+    val token: Long,
+    val initialEvent: DateEvent? = null,
+)
 
 @Composable
 fun RowScope.CustomNavBarItem(
@@ -476,7 +511,7 @@ fun NavIconWithPulse(icon: ImageVector, isSelected: Boolean) {
         Icon(
             imageVector = icon, 
             contentDescription = null,
-            tint = if (isSelected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+            tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
         )
     }
 }

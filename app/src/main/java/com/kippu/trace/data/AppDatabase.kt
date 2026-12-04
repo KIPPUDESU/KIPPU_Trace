@@ -50,7 +50,7 @@ interface EventDao {
     }
 }
 
-@Database(entities = [DateEvent::class], version = 8, exportSchema = false)
+@Database(entities = [DateEvent::class], version = 9, exportSchema = false)
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun eventDao(): EventDao
@@ -110,6 +110,17 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfMissing(db, "bgOffsetX", "REAL NOT NULL DEFAULT 0.0")
+                addColumnIfMissing(db, "bgOffsetY", "REAL NOT NULL DEFAULT 0.0")
+                addColumnIfMissing(db, "bgScale", "REAL NOT NULL DEFAULT 1.0")
+                addColumnIfMissing(db, "pinnedBgOffsetX", "REAL NOT NULL DEFAULT 0.0")
+                addColumnIfMissing(db, "pinnedBgOffsetY", "REAL NOT NULL DEFAULT 0.0")
+                addColumnIfMissing(db, "pinnedBgScale", "REAL NOT NULL DEFAULT 1.0")
+            }
+        }
+
         private fun addColumnIfMissing(
             db: SupportSQLiteDatabase,
             name: String,
@@ -138,7 +149,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "trace_database",
                 )
-                .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                 .fallbackToDestructiveMigration()
                 .build()
                 INSTANCE = instance

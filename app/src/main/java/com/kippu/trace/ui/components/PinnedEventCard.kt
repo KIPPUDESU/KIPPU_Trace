@@ -17,7 +17,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -26,7 +25,6 @@ import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.kippu.trace.R
 import com.kippu.trace.model.DateEvent
 import com.kippu.trace.model.DisplayMode
@@ -35,6 +33,7 @@ import com.kippu.trace.utils.TimeUtils
 import com.kippu.trace.utils.fadeRightEdge
 import com.kippu.trace.utils.fadeLastLineEdge
 import com.kippu.trace.utils.getLastLineHeightFraction
+import com.kippu.trace.widget.WidgetImageTransform
 import java.time.Instant
 import java.time.ZoneId
 
@@ -69,11 +68,14 @@ fun PinnedEventCard(
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             if (event.backgroundUri != null) {
-                AsyncImage(
-                    model = event.backgroundUri,
-                    contentDescription = null,
+                FullScreenBackgroundImage(
+                    imageUri = event.backgroundUri,
+                    transform = WidgetImageTransform(
+                        offsetX = event.pinnedBgOffsetX,
+                        offsetY = event.pinnedBgOffsetY,
+                        scale = event.pinnedBgScale,
+                    ),
                     modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
                 )
             } else {
                 Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant))

@@ -125,6 +125,7 @@ object BackupManager {
                 put("backgroundFile", File(backgroundUri).name)
             }
             put("isPinned", isPinned)
+            put("position", position)
             put("maskOpacity", maskOpacity.toDouble())
             put("dayChangeMinutes", dayChangeMinutes)
             put("anniversaryType", anniversaryType.name)
@@ -139,6 +140,12 @@ object BackupManager {
             put("repeatAnchorDate", repeatAnchorDate ?: JSONObject.NULL)
             put("isStopped", isStopped)
             put("stoppedAt", stoppedAt ?: JSONObject.NULL)
+            put("bgOffsetX", bgOffsetX.toDouble())
+            put("bgOffsetY", bgOffsetY.toDouble())
+            put("bgScale", bgScale.toDouble())
+            put("pinnedBgOffsetX", pinnedBgOffsetX.toDouble())
+            put("pinnedBgOffsetY", pinnedBgOffsetY.toDouble())
+            put("pinnedBgScale", pinnedBgScale.toDouble())
         }
     }
 
@@ -154,6 +161,7 @@ object BackupManager {
                 File(backgroundsDir, getString("backgroundFile")).absolutePath
             } else null,
             isPinned = optBoolean("isPinned", false),
+            position = optInt("position", 0),
             maskOpacity = optDouble("maskOpacity", 0.3).toFloat(),
             dayChangeMinutes = optInt("dayChangeMinutes", 0),
             anniversaryType = optString("anniversaryType", AnniversaryType.NONE.name).let {
@@ -172,6 +180,12 @@ object BackupManager {
             repeatAnchorDate = if (isNull("repeatAnchorDate")) null else optLong("repeatAnchorDate"),
             isStopped = optBoolean("isStopped", false),
             stoppedAt = if (isNull("stoppedAt")) null else optLong("stoppedAt"),
+            bgOffsetX = optDouble("bgOffsetX", 0.0).toFloat().coerceIn(-1f, 1f),
+            bgOffsetY = optDouble("bgOffsetY", 0.0).toFloat().coerceIn(-1f, 1f),
+            bgScale = optDouble("bgScale", 1.0).toFloat().coerceIn(1f, 4f),
+            pinnedBgOffsetX = optDouble("pinnedBgOffsetX", 0.0).toFloat().coerceIn(-1f, 1f),
+            pinnedBgOffsetY = optDouble("pinnedBgOffsetY", 0.0).toFloat().coerceIn(-1f, 1f),
+            pinnedBgScale = optDouble("pinnedBgScale", 1.0).toFloat().coerceIn(1f, 4f),
         )
     }
 }

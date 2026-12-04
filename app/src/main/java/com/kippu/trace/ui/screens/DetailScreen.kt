@@ -6,7 +6,10 @@ import android.net.Uri
 import android.os.Build
 import android.view.WindowManager
 import android.widget.Toast
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import kotlinx.coroutines.CancellationException
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -22,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import com.kippu.trace.ui.components.AnniversarySettings
 import com.kippu.trace.ui.components.AnniversarySettingsState
 import com.kippu.trace.ui.components.DateSelectionDialog
+import com.kippu.trace.ui.components.FullScreenBackgroundImage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -59,7 +63,6 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -68,12 +71,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
-import coil.compose.AsyncImage
 import com.kippu.trace.R
 import com.kippu.trace.model.DateEvent
 import com.kippu.trace.model.DisplayMode
 import com.kippu.trace.utils.FileUtils
 import com.kippu.trace.utils.TimeUtils
+import com.kippu.trace.widget.WidgetImageTransform
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -133,7 +136,17 @@ fun DetailScreen(
             if (currentEvent != null) {
                 val localPath = FileUtils.saveImageToInternalStorage(context, it)
                 if (localPath != null) {
-                    onUpdateEvent(currentEvent.copy(backgroundUri = localPath))
+                    onUpdateEvent(
+                        currentEvent.copy(
+                            backgroundUri = localPath,
+                            bgOffsetX = 0f,
+                            bgOffsetY = 0f,
+                            bgScale = 1f,
+                            pinnedBgOffsetX = 0f,
+                            pinnedBgOffsetY = 0f,
+                            pinnedBgScale = 1f,
+                        )
+                    )
                 }
             }
         }
@@ -317,10 +330,39 @@ fun DetailScreen(
         return
     }
 
-    androidx.activity.compose.BackHandler(onBack = onBack)
+    var backProgress by remember { mutableFloatStateOf(0f) }
+    var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+    val animatedBackProgress by animateFloatAsState(
+        targetValue = backProgress,
+        animationSpec = tween(durationMillis = if (backProgress == 0f) 180 else 0),
+        label = "detail_predictive_back",
+    )
+
+    PredictiveBackHandler(enabled = !showBottomSheet) { progress ->
+        try {
+            progress.collect { backEvent ->
+                backProgress = backEvent.progress
+                backSwipeEdge = backEvent.swipeEdge
+            }
+            backProgress = 0f
+            onBack()
+        } catch (_: CancellationException) {
+            backProgress = 0f
+        }
+    }
 
     Box(modifier = Modifier
         .fillMaxSize()
+        .graphicsLayer {
+            val p = animatedBackProgress
+            val scale = 1f - p * 0.08f
+            val dir = if (backSwipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+            scaleX = scale
+            scaleY = scale
+            translationX = dir * p * 20.dp.toPx()
+            shape = RoundedCornerShape((p * 28f).dp)
+            clip = p > 0.001f
+        }
         // 从卡片点进来的详情页才启用水平滑动退出 详情页不受影响
         .pointerInput(onNavigateToPage) {
             if (onNavigateToPage != null) {
@@ -915,14 +957,14 @@ fun EventDetailItem(
         }
     ) {
         if (event.backgroundUri != null) {
-            AsyncImage(
-                model = coil.request.ImageRequest.Builder(LocalContext.current)
-                    .data(event.backgroundUri)
-                    .crossfade(1000)
-                    .build(),
-                contentDescription = null,
+            FullScreenBackgroundImage(
+                imageUri = event.backgroundUri,
+                transform = WidgetImageTransform(
+                    offsetX = event.bgOffsetX,
+                    offsetY = event.bgOffsetY,
+                    scale = event.bgScale,
+                ),
                 modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
             )
         }
         
